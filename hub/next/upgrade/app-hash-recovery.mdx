@@ -68,18 +68,12 @@ If the versions match the release notes, keep the log of the failure. Continue w
 Keep one running node per consensus key, and never replace `priv_validator_state.json` with an older copy. Either mistake can cause a double sign. A double sign slashes 5 percent of stake and permanently tombstones the validator.
 </Danger>
 
-1. Stop the node and wait for `inactive`.
+Stop the node and wait for `inactive`:
 
-    ```bash
-    sudo systemctl stop gaiad
-    systemctl is-active gaiad
-    ```
-
-2. On a validator, back up the state file.
-
-    ```bash
-    sudo cp -p "$NODE_HOME/data/priv_validator_state.json" "$NODE_HOME/priv_validator_state.json.bak"
-    ```
+```bash
+sudo systemctl stop gaiad
+systemctl is-active gaiad
+```
 
 With a [remote signer](/hub/next/validators/remote-signing), the signer keeps this state. Leave the signer's state file as it is.
 
@@ -120,18 +114,52 @@ The `committed state` lines show a climbing height. Run the rollback once. A sec
 
 ## If the error returns
 
-Restore the data from a [snapshot](/hub/next/node/sync) or with [state sync](/hub/next/node/sync#state-sync) when the rollback fails or the same error returns.
+Restore the data from a snapshot or with state sync when the rollback fails or the same error returns. Both need an empty `data/` directory. State sync skips a node that already has blocks, and the same error follows.
 
-Two rules apply after an upgrade:
+Use data from above the upgrade height. From a lower height, the node runs earlier blocks with the new binary, which can cause the same error.
 
-- Use data from above the upgrade height. From a lower height, the node runs earlier blocks with the new binary, which can cause the same error.
-- For state sync, set the trust height above the upgrade height. Check that the `Discovered new snapshot` line also names a height above it.
+1. Stop the node and wait for `inactive`.
 
-Both methods reset `data/`, and a snapshot archive can contain another node's `priv_validator_state.json`. On a validator, put your own copy back before the node starts:
+    ```bash
+    sudo systemctl stop gaiad
+    systemctl is-active gaiad
+    ```
 
-```bash
-sudo cp -p "$NODE_HOME/priv_validator_state.json.bak" "$NODE_HOME/data/priv_validator_state.json"
-```
+2. Back up the signing state. Do this now, even if you have an earlier copy, because the node can sign after a restart.
+
+    ```bash
+    sudo cp -p "$NODE_HOME/data/priv_validator_state.json" "$NODE_HOME/priv_validator_state.json.bak"
+    ```
+
+3. Reset the data directory. This also resets `priv_validator_state.json` to height 0.
+
+    ```bash
+    sudo -u gaia gaiad comet unsafe-reset-all --home "$NODE_HOME" --keep-addr-book
+    ```
+
+4. Load new data with one of these methods. Run the linked commands as the `gaia` user with `--home "$NODE_HOME"`.
+
+    - Snapshot: [download and verify an archive](/hub/next/node/sync#restore-a-snapshot), then extract it into the node home.
+
+        ```bash
+        lz4 -dc cosmoshub-4-snapshot.tar.lz4 | sudo -u gaia tar -xf - -C "$NODE_HOME"
+        ```
+
+    - State sync: [fetch the trust values and write the configuration](/hub/next/node/sync#state-sync), and do not start the node yet. The trust height must be above the upgrade height.
+
+5. Put the signing state back. A snapshot archive can contain another node's copy, so do this after extracting.
+
+    ```bash
+    sudo cp -p "$NODE_HOME/priv_validator_state.json.bak" "$NODE_HOME/data/priv_validator_state.json"
+    ```
+
+6. Start the node.
+
+    ```bash
+    sudo systemctl start gaiad
+    ```
+
+With state sync, the `Discovered new snapshot` lines must name a height above the upgrade height. Once the node has synced, set `statesync.enable` back to `false`.
 
 If the correct binary produced the error, ask for help in the validator channels on the [Interchain Discord](https://discord.gg/interchain). Include the `version --long` output, the `abci_info` response, the log of the failure, and the recovery method you used.
 
