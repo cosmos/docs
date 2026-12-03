@@ -8,21 +8,23 @@ import { HubUpgradeNotice } from '/snippets/hub-upgrade-notice.mdx';
 
 <HubUpgradeNotice />
 
-<HubVerified gaia="v29.0.1" sdk="v0.53.8" comet="v0.38.25" date="2026-11-08" />
+<HubVerified gaia="v29.0.1" sdk="v0.53.8" comet="v0.38.25" date="2026-11-08" checked="v29.2.0" checkedOn="2026-12-03" />
 
 This page answers one question before every other page: which versions you are dealing with. Read it before you install. Come back to it whenever a page in the Cosmos SDK or CometBFT sections looks different from what your node does.
 
 ## Mainnet
 
-The release to run on the Cosmos Hub mainnet, chain-id `cosmoshub-4`, is gaia v29.1.0.
+The release to run on the Cosmos Hub mainnet, chain-id `cosmoshub-4`, is gaia v29.2.0.
 
 ```bash
 curl -s https://cosmos-rpc.polkachu.com/abci_info | jq -r '.result.response.version'
 ```
 
-Any public remote procedure call (RPC) endpoint returns the application version its node runs. Compare two providers if the answer surprises you. On 2026-11-08 this returned `v29.0.1` at height 33789237.
+Any public remote procedure call (RPC) endpoint returns the application version its node runs. Compare two providers if the answer surprises you. On 2026-12-03 this returned `v29.2.0` at height 34151678.
 
-The chain moved to v29 at height 33618500 on 2026-10-28, through governance proposal 1059 (upgrade name `v29.0.0`). The v29.0.1 release notes tell operators to run v29.0.1 for that upgrade. It is the same upgrade built with a newer Go toolchain. The chain moved to v29.1.0 at height 33935300, through governance proposal 1061; voting ended 2026-11-17. [Upgrade history](/hub/latest/upgrade/history) lists every upgrade. Build or download v29.1.0.
+The chain moved to v29 at height 33618500 on 2026-10-28, through governance proposal 1059 (upgrade name `v29.0.0`). The v29.0.1 release notes tell operators to run v29.0.1 for that upgrade. It is the same upgrade built with a newer Go toolchain. The chain moved to v29.1.0 at height 33935300, through governance proposal 1061; voting ended 2026-11-17. On 2026-11-30 the chain halted at height 34125530 for a security upgrade and restarted on 2026-12-01 on v29.2.0. [Upgrade history](/hub/latest/upgrade/history) lists every upgrade. Download v29.2.0.
+
+gaia v29.2.0 is a binary-only security release. Its source is not published yet, so it cannot be built from source, and this page does not list its exact dependency versions. It stays on the same lines as v29.1.0 (Cosmos SDK v0.53, CometBFT v0.38, ibc-go v10, wasmd v0.60), so the routing below still applies. The table is for v29.1.0, the last release with published source.
 
 | Component | Version in gaia v29.1.0 | Where it is pinned |
 | --- | --- | --- |
@@ -36,7 +38,7 @@ The chain moved to v29 at height 33618500 on 2026-10-28, through governance prop
 | confix (the `gaiad config` command) | v0.1.2 | `go.mod` |
 | Go | 1.26.10 | `go.mod` and the release Dockerfile |
 
-Confirm the same numbers from your own binary:
+For a release with published source, confirm the same numbers from your own binary:
 
 ```bash
 gaiad version --long | grep -E '^(version|cosmos_sdk_version|go):'
@@ -47,7 +49,7 @@ The first command prints the gaia, Cosmos SDK, and Go versions. The second lists
 
 ## Testnet
 
-The public testnet, chain-id `provider`, runs the release candidate that will reach mainnet next. On 2026-11-08 it ran gaia v29.1.0-rc0, upgraded at height 19696000 on 2026-11-03 through testnet proposal 332.
+The public testnet, chain-id `provider`, usually runs the release candidate that will reach mainnet next. On 2026-12-03 it ran gaia v29.2.0, the same version as mainnet.
 
 ```bash
 curl -s https://rpc.provider-sentry-01.hub-testnet.polypore.xyz/abci_info | jq -r '.result.response.version'
@@ -57,14 +59,14 @@ The testnet is where operators rehearse upgrades. The current state of the testn
 
 ## Facts that depend on the version
 
-- The Hub currently runs Cosmos SDK v0.53 staking. gaia v29.1.0 has no command to rotate a validator key: `gaiad tx staking --help` lists `cancel-unbond`, `create-validator`, `delegate`, `edit-validator`, `redelegate`, and `unbond` only. The operator key can never be changed. The consensus key has no rotation path on the Hub. The node key is simply regenerated when needed.
+- The Hub currently runs Cosmos SDK v0.53 staking. gaia v29.2.0 has no command to rotate a validator key: `gaiad tx staking --help` lists `cancel-unbond`, `create-validator`, `delegate`, `edit-validator`, `redelegate`, and `unbond` only. The operator key can never be changed. The consensus key has no rotation path on the Hub. The node key is simply regenerated when needed.
 - The `gaiad config` command is confix v0.1.2. Setting a `config.toml` key needs `gaiad config set config <key> <value> -s`. Without `-s`, confix answers `cometbft config is not supported`. App keys work without it: `gaiad config set app <key> <value>`.
 - The database backend defaults to goleveldb. PebbleDB is built in (`pebbledb`). See [Database backends](/hub/latest/node/database).
 - The `--x-crisis-skip-assert-invariants` flag is gone. The `pruning-keep-every` option is gone. Both still appear in old guides.
 - The `x/params` module is gone in v29. There is no `gaiad query params` command and no `cosmos.params.v1beta1.Query` service. Each module keeps its own parameters, read with `gaiad query <module> params` and changed by a governance proposal carrying that module's `MsgUpdateParams`. The legacy `ParameterChangeProposal` route is gone. See [Parameter change proposals](/hub/latest/governance/proposal-types/param-change).
-- On v29.0.x, 21 old proposals (the newest is 868) carry `ParameterChangeProposal` content the node can no longer decode. Any query that reads one of them fails with `no concrete type registered for type URL /cosmos.params.v1beta1.ParameterChangeProposal`. That includes `gaiad query gov proposals` with a `--proposal-status` filter. Read recent proposals with `gaiad query gov proposals --page-reverse --page-limit 20` instead. gaia v29.1.0 restores decoding.
-- On Cosmos SDK v0.53.8, `--gas auto` does not work for a transaction from a multisig account. Pass a fixed `--gas` value. Single-key accounts are not affected.
-- The upgrade handlers compiled into v29.1.0 cover `v29_1_0` only. Older upgrades require older binaries. See [Upgrade history](/hub/latest/upgrade/history).
+- On v29.0.x, 21 old proposals (the newest is 868) carry `ParameterChangeProposal` content the node can no longer decode. Any query that reads one of them fails with `no concrete type registered for type URL /cosmos.params.v1beta1.ParameterChangeProposal`. That includes `gaiad query gov proposals` with a `--proposal-status` filter. Read recent proposals with `gaiad query gov proposals --page-reverse --page-limit 20` instead. gaia v29.1.0 restored decoding.
+- On gaia v29.1.0 (Cosmos SDK v0.53.8), `--gas auto` does not work for a transaction from a multisig account. Pass a fixed `--gas` value. Single-key accounts are not affected.
+- A binary carries the handler for the most recent governance upgrade only (`v29_1_0` in v29.1.0). Older upgrades require older binaries. See [Upgrade history](/hub/latest/upgrade/history).
 
 ## Which upstream docs apply
 
@@ -94,7 +96,7 @@ The Cosmos SDK and CometBFT sections of this site document their newest releases
 gaiad version
 ```
 
-Prints `v29.1.0` for a mainnet binary built from the current tag. If your binary prints a different version, it is either an older release or a testnet release candidate.
+Prints `v29.2.0` for the current mainnet binary. If your binary prints a different version, it is either an older release or a testnet release candidate.
 
 ## Next
 
