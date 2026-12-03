@@ -9,3 +9,4 @@
 
 - Moved the step regression note from Upgrade a node to the rollback section of Recover from an app hash error, where operators see the log line
 - Fixed the jail check to read `jailed_until` from the signing info, and added the remote signer case for the signing-info query
+- Added `step regression` to the log filter in the rollback start step, so the line the note describes shows up
