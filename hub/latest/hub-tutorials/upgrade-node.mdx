@@ -8,7 +8,7 @@ import { HubUpgradeNotice } from '/snippets/hub-upgrade-notice.mdx';
 
 <HubUpgradeNotice />
 
-<HubVerified date="2026-10-15" checked="v29.2.0" checkedOn="2026-12-03" />
+<HubVerified date="2026-10-15" checked="v29.2.1" checkedOn="2026-12-07" />
 
 You have a node running as a service from [Run gaiad as a service](/hub/latest/node/service). At the end the node runs the new gaia version from the exact height the network switched, without missing more blocks than the upgrade itself costs. Every upgrade is announced on the [gaia releases page](https://github.com/cosmos/gaia/releases) and in the validator announcements channel on [Discord](https://discord.gg/interchain). The release notes name the pattern, the height, and the binary.
 
@@ -19,6 +19,20 @@ The Hub uses two patterns and the release notes say which one applies.
 A governance upgrade is a passed `MsgSoftwareUpgrade` proposal with a plan name and a plan height. At that height the old binary stops with `ERR UPGRADE "<name>" NEEDED at height: <height>`. The new binary's upgrade handler then runs the migrations. Releases v28.0.0 (plan `v28.0.0`, height 32785900) and v28.2.0 (plan `v28.2.0`, height 33073000) were governance upgrades. Cosmovisor handles the swap on its own if the binary is in place.
 
 A halt-height upgrade is a coordinated restart without a plan. Every operator sets `halt-height` to the announced height. The node stops there with `CONSENSUS FAILURE!!! err="failed to apply block; error halt per configuration height <height> time 0"`, and the operator starts the new binary. Releases v28.1.1 (height 32830000) and v28.3.1 (height 33086740) were halt-height upgrades. Cosmovisor does not switch on its own unless you register the height with `add-upgrade --upgrade-height`.
+
+Some patch releases need neither pattern. The release notes say so when a release can be swapped in at any time, with no halt height and no proposal. v29.2.1 is one: it publishes the source of the binary-only v29.2.0, and nodes running v29.2.0 switch to it this way:
+
+1. Stop `gaiad`.
+2. Replace the binary with the new release. With Cosmovisor, replace the binary under `cosmovisor/current/bin`. Do not create `cosmovisor/upgrades/v29.2.1`, because no plan by that name exists.
+3. Start `gaiad`.
+4. Check the binary the service runs, not the copy on your `PATH`. With Cosmovisor that is `cosmovisor/current/bin/gaiad`:
+
+    ```bash
+    sudo -u gaia /var/lib/gaia/.gaia/cosmovisor/current/bin/gaiad version
+    sudo -u gaia /var/lib/gaia/.gaia/cosmovisor/current/bin/gaiad query wasm libwasmvm-version
+    ```
+
+    The first must print `v29.2.1` and the second `2.3.7`. Without Cosmovisor, run the same two commands on the binary your service starts.
 
 [Upgrade history](/hub/latest/upgrade/history) lists every upgrade since genesis with its pattern.
 
