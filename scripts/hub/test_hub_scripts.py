@@ -191,8 +191,71 @@ class BotDecisions(unittest.TestCase):
         self.assertIsNone(bot.pick_upgrade(state, "v29.0.1"))
 
     def test_plan_name_used_when_no_binaries(self):
-        state = {"upgrades": [self.upgrade(release=None, plan_name="v30.0.0")]}
+        state = {"current_plan": {"name": "v30.0.0"}, "upgrades": [self.upgrade(release=None, plan_name="v30.0.0")]}
         self.assertEqual(bot.pick_upgrade(state, "v29.0.1")["release"], "v30.0.0")
+
+    def test_passed_but_replaced_or_cancelled_is_not_live(self):
+        u = self.upgrade(plan_name="v29.2.0", release="v29.2.0")
+        self.assertIsNone(bot.pick_upgrade({"current_plan": None, "upgrades": [u]}, "v29.1.0"))
+        self.assertIsNone(bot.pick_upgrade({"current_plan": {"name": "other"}, "upgrades": [u]}, "v29.1.0"))
+        self.assertEqual(bot.pick_upgrade({"current_plan": {"name": "v29.2.0"}, "upgrades": [u]}, "v29.1.0")["release"], "v29.2.0")
+        self.assertTrue(bot.is_live(self.upgrade(applied_height=5), {"current_plan": None}))
+
+
+class ReleasesWithoutProposal(unittest.TestCase):
+    def upgrade(self, **kw):
+        base = {"proposal_id": 1, "status": "VOTING_PERIOD", "plan_name": "v30.0.0", "plan_height": 100,
+                "release": "v30.0.0", "applied_height": 0, "binaries": {}}
+        base.update(kw)
+        return base
+
+    def rel(self, tag, pre=False):
+        return {"tagName": tag, "isPrerelease": pre}
+
+    def test_chain_runs_a_newer_release(self):
+        state = {"running": "v29.2.0", "current_plan": None, "upgrades": []}
+        self.assertEqual(bot.pick_release(state, "v29.1.0", self.rel("v29.2.0")), ("v29.2.0", "chain"))
+
+    def test_chain_release_named_by_a_live_proposal_waits_for_the_upgrade_flow(self):
+        state = {"running": "v30.0.0", "current_plan": None, "upgrades": [self.upgrade()]}
+        self.assertIsNone(bot.pick_release(state, "v29.2.0", self.rel("v30.0.0")))
+
+    def test_removed_proposal_does_not_block(self):
+        state = {"running": "v29.2.0", "current_plan": None,
+                 "upgrades": [self.upgrade(status="PASSED", plan_name="v29.2.0", release="v29.2.0")]}
+        self.assertEqual(bot.pick_release(state, "v29.1.0", None), ("v29.2.0", "chain"))
+
+    def test_patch_before_the_chain_runs_it(self):
+        state = {"running": "v29.2.0", "current_plan": None, "upgrades": []}
+        self.assertEqual(bot.pick_release(state, "v29.2.0", self.rel("v29.2.1")), ("v29.2.1", "patch"))
+        self.assertIsNone(bot.pick_release(state, "v29.2.0", self.rel("v29.3.0")))
+        self.assertIsNone(bot.pick_release(state, "v29.2.0", self.rel("v29.2.1-rc0", pre=True)))
+        self.assertIsNone(bot.pick_release(state, "v29.2.0", self.rel("v29.2.0")))
+
+    def test_orphaned_bot_prs(self):
+        state = {"current_plan": None, "upgrades": [self.upgrade(status="VOTING_PERIOD", plan_name="v30.0.0")]}
+        prs = [{"headRefName": b} for b in ("hub-docs/v29.2.0", "hub-docs/content-v29.2.0", "hub-docs/notice-v29.2.0",
+                                            "hub-docs/v30.0.0", "hub-docs/content-v30.0.0", "hub-docs/v29.1.0",
+                                            "hub-docs/release-v29.2.0", "hub-docs/disclosure-v29.2.0", "other")]
+        got = [p["headRefName"] for p in bot.orphaned(prs, state, "v29.1.0")]
+        self.assertEqual(got, ["hub-docs/v29.2.0", "hub-docs/content-v29.2.0", "hub-docs/notice-v29.2.0"])
+
+
+class BinaryOnlyRecord(unittest.TestCase):
+    def test_set_and_clear(self):
+        root = Path(tempfile.mkdtemp())
+        (root / "versions.json").write_text('{"products": {"hub": {"latestDisplayVersion": "v29.2.0"}}}')
+        old = bot.REPO_ROOT
+        bot.REPO_ROOT = root
+        try:
+            self.assertIsNone(bot.docs_binary_only())
+            bot.set_binary_only("v29.2.0")
+            self.assertEqual(bot.docs_binary_only(), "v29.2.0")
+            bot.set_binary_only(None)
+            self.assertIsNone(bot.docs_binary_only())
+            self.assertIn("latestDisplayVersion", (root / "versions.json").read_text())
+        finally:
+            bot.REPO_ROOT = old
 
     def test_approval_needs_a_code_owner(self):
         owners = {"danbryan", "qx-nico"}
@@ -262,6 +325,34 @@ class ReleaseReader(unittest.TestCase):
         self.assertIn("DOCKER", patches)
         self.assertNotIn("TEST", patches)
         self.assertIn("x/big.go\n(patch left out", patches)
+
+    def test_prompt_for_binary_only_and_disclosure(self):
+        upgrade = reader.build_prompt("upgrade", "v29.0.1", "v29.1.0", "/s", ["next"], "v29.0.1", True, True)
+        self.assertEqual(upgrade, reader.PROMPT.format(old="v29.0.1", new="v29.1.0", src="/s"))
+        halt = reader.build_prompt("release", "v29.1.0", "v29.2.0", "/s", ["next"], "v29.1.0", False, True)
+        self.assertIn("binary-only security release", halt)
+        self.assertIn("component table on v29.1.0", halt)
+        self.assertNotIn("Take the binary-only notes", halt)
+        patch = reader.build_prompt("release", "v29.2.0", "v29.2.1", "/s", ["latest", "next"], "v29.2.0", True, False)
+        self.assertIn("hub/latest/ and hub/next/ hold the same pages", patch)
+        self.assertIn("Take the binary-only notes", patch)
+        moved = reader.build_prompt("disclosure", "v29.2.0", "v29.2.0", "/s", ["latest", "next"], "v29.1.0", True, True)
+        self.assertIn("now holds the source", moved)
+        self.assertIn("Take the binary-only notes", moved)
+        self.assertIn("between v29.1.0 and v29.2.0", moved)
+
+    def test_running_version_from_node_info(self):
+        old = detect.get
+        try:
+            for raw, want in (("v29.2.0", "v29.2.0"), ("29.2.0", "v29.2.0"), ("", None), ("abc", None)):
+                detect.get = lambda base, path, raw=raw: {"application_version": {"version": raw}}
+                self.assertEqual(detect.running_version("x"), want)
+            def boom(base, path):
+                raise OSError("down")
+            detect.get = boom
+            self.assertIsNone(detect.running_version("x"))
+        finally:
+            detect.get = old
 
     def test_claude_gets_no_other_credentials(self):
         self.assertIn("GH_TOKEN", reader.WITHHELD)

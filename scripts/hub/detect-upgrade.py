@@ -12,8 +12,8 @@ decide anything on its own.
 
 Prints one JSON document: the agreed height and block time, the average block
 time, every software upgrade proposal with its plan, an estimated upgrade time
-for plans not yet reached, and the height each plan was applied at (0 when it
-has not run yet).
+for plans not yet reached, the height each plan was applied at (0 when it
+has not run yet), and the gaia version the nodes report running.
 """
 
 import argparse
@@ -103,6 +103,9 @@ def read_endpoint(ep, chain_id, now):
             if name and name not in out["applied"]:
                 applied = get(ep["url"], f"/cosmos/upgrade/v1beta1/applied_plan/{name}")
                 out["applied"][name] = int(applied.get("height", 0))
+        running = running_version(ep["url"])
+        if running:
+            out["running"] = running
         older = max(out["height"] - SAMPLE_BLOCKS, 1)
         then = get(ep["url"], f"/cosmos/base/tendermint/v1beta1/blocks/{older}")["block"]["header"]["time"]
         out["block_seconds"] = (parse_time(header["time"]) - parse_time(then)).total_seconds() / (out["height"] - older)
@@ -110,6 +113,19 @@ def read_endpoint(ep, chain_id, now):
         out["fresh"] = False
         out["error"] = f"{type(exc).__name__}: {exc}"
     return out
+
+
+def running_version(base):
+    """The gaia version the node reports, or None when it does not say.
+    A missing answer only leaves this endpoint out of that vote."""
+    try:
+        version = get(base, "/cosmos/base/tendermint/v1beta1/node_info")["application_version"]["version"]
+    except Exception:
+        return None
+    version = (version or "").strip()
+    if re.match(r"^\d+\.\d+\.\d+", version):
+        version = "v" + version
+    return version if re.match(r"^v\d+\.\d+\.\d+", version) else None
 
 
 def agreed(endpoints, key):
@@ -140,6 +156,7 @@ def detect(network, config):
     ok_plan, _ = agreed(endpoints, "current_plan")
     current_plan = next((ep["current_plan"] for ep in fresh), None) if ok_plan else None
     ok_applied, applied = agreed(endpoints, "applied")
+    ok_running, running = agreed(endpoints, "running")
 
     height = min((ep["height"] for ep in fresh), default=None)
     block_time = min((ep["time"] for ep in fresh), default=None)
@@ -166,6 +183,7 @@ def detect(network, config):
         "block_time": block_time,
         "block_seconds": round(block_seconds, 3) if block_seconds else None,
         "current_plan": current_plan,
+        "running": running if ok_running else None,
         "upgrades": upgrades,
         "endpoints": [
             {k: ep.get(k) for k in ("operator", "url", "fresh", "height", "time", "error") if ep.get(k) is not None}

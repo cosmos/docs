@@ -22,9 +22,19 @@ For a software upgrade proposal whose release is newer than the docs:
   check passes, and (for the publish PR) the chain has applied the upgrade,
   as agreed by two independent endpoints.
 
-For a patch release of the version the docs show (no proposal, operators
-swap the binary), it opens a PR that moves the current version string to the
-patch and merges it once approved.
+Without a proposal, a release reaches the docs two ways: a patch of the
+version the docs show (operators swap the binary), or a release mainnet
+already runs after a halt. For either it opens one PR that brings
+hub/latest/ and hub/next/ to the release with the release reader, and
+merges it once approved.
+
+A binary-only release (its tag holds no source, as with a security fix under
+embargo) gets pages that say so, and versions.json records it. When the
+source is published later, on the same tag or a new one, the bot opens a PR
+that takes the binary-only notes out again.
+
+It closes its own PRs for a release that no live proposal names any more
+(the proposal was rejected, removed or replaced).
 
 It alerts when the publish PR is not ready 24 and 8 hours before the
 estimated upgrade time, when the upgrade is applied but the PR cannot merge,
@@ -58,6 +68,7 @@ HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parent.parent
 CONFIG = json.loads((HERE / "bot-config.json").read_text())
 MARKER = "<!-- hub-docs-bot -->"
+GAIA = "cosmos/gaia"
 STATUS_CONTEXT = "hub-release-check"
 READER_FAILED = "<!-- hub-docs-reader-failed -->"
 PAGERDUTY_URL = "https://events.pagerduty.com/v2/enqueue"
@@ -177,6 +188,52 @@ def docs_version():
     return json.loads((REPO_ROOT / "versions.json").read_text())["products"]["hub"]["latestDisplayVersion"]
 
 
+def docs_binary_only():
+    """The release versions.json records as binary-only, or None."""
+    return json.loads((REPO_ROOT / "versions.json").read_text())["products"]["hub"].get("binaryOnly")
+
+
+def set_binary_only(release):
+    """Record (or with None, clear) that the docs describe a binary-only release."""
+    path = REPO_ROOT / "versions.json"
+    data = json.loads(path.read_text())
+    hub = data["products"]["hub"]
+    if release:
+        hub["binaryOnly"] = release
+    else:
+        hub.pop("binaryOnly", None)
+    path.write_text(json.dumps(data, indent=2) + "\n")
+
+
+def has_source(tag):
+    """True when the gaia tag holds the source, False for a binary-only
+    release whose tag holds only a README and license, None when the tag
+    does not exist or GitHub could not say."""
+    if run(["gh", "api", f"repos/{GAIA}/git/ref/tags/{tag}", "--silent"], check=False).returncode != 0:
+        return None
+    got = run(["gh", "api", f"repos/{GAIA}/contents/go.mod?ref={tag}", "--silent"], check=False)
+    if got.returncode == 0:
+        return True
+    return False if "404" in got.stderr or "Not Found" in got.stderr else None
+
+
+def public_release(tag):
+    """The GitHub release for a tag, or None when there is no public one."""
+    proc = run(["gh", "release", "view", tag, "-R", GAIA, "--json", "tagName,isPrerelease,isDraft,publishedAt"], check=False)
+    return json.loads(proc.stdout) if proc.returncode == 0 else None
+
+
+def last_source_release(before):
+    """The newest published, non-prerelease gaia release older than before
+    whose tag holds the source."""
+    tags = [r["tagName"] for r in gh_json(["release", "list", "-R", GAIA, "--limit", "40", "--exclude-pre-releases",
+                                           "--exclude-drafts", "--json", "tagName"])]
+    for tag in sorted((t for t in tags if version_tuple(t) and newer(before, t)), key=version_tuple, reverse=True):
+        if has_source(tag):
+            return tag
+    return None
+
+
 def hub_owners():
     for line in (REPO_ROOT / ".github" / "CODEOWNERS").read_text().splitlines():
         parts = line.split()
@@ -187,7 +244,7 @@ def hub_owners():
 
 def find_pr(branch):
     prs = gh_json(["pr", "list", "--head", branch, "--state", "all", "--json",
-                   "number,state,mergedAt,headRefOid,mergeable,reviews,url,title,body"])
+                   "number,state,mergedAt,createdAt,headRefOid,mergeable,reviews,url,title,body"])
     return prs[0] if prs else None
 
 
@@ -329,6 +386,7 @@ def freeze(archive_version, release):
     run(["node", "version-manager.js"], env=env, cwd=REPO_ROOT / "scripts" / "versioning")
     set_notice(None)
     stamp_latest(release)
+    set_binary_only(release if has_source(release) is False else None)
 
 
 def stamp_checked(text, release, day):
@@ -372,6 +430,13 @@ def patch_version(old, new):
             if out != lines:
                 path.write_text("\n".join(out))
                 changed.append(str(path.relative_to(REPO_ROOT)))
+    set_display_version(new)
+    return changed
+
+
+def set_display_version(new):
+    """Point versions.json, the docs.json Latest entry and the checked
+    stamps in latest/ at a release, without a freeze."""
     registry = REPO_ROOT / "versions.json"
     data = json.loads(registry.read_text())
     data["products"]["hub"]["latestDisplayVersion"] = new
@@ -384,7 +449,6 @@ def patch_version(old, new):
                 entry["version"] = new
     nav.write_text(json.dumps(docs, indent=2) + "\n")
     stamp_latest(new)
-    return changed
 
 
 # ---------------------------------------------------------------------------
@@ -457,14 +521,69 @@ def check_pr(repo, pr, binary_source, tier="latest"):
 # The three flows
 # ---------------------------------------------------------------------------
 
+def proposal_release(u):
+    return u.get("release") or (u["plan_name"] if version_tuple(u["plan_name"] or "") else None)
+
+
+def is_live(u, state):
+    """A proposal that can still upgrade the chain, or already did: in its
+    voting period, or passed with its plan scheduled or applied. A passed
+    proposal whose plan another one replaced or cancelled is not live."""
+    if u["status"] == "VOTING_PERIOD":
+        return True
+    if u["status"] != "PASSED":
+        return False
+    plan = state.get("current_plan") or {}
+    return bool(u.get("applied_height")) or plan.get("name") == u["plan_name"]
+
+
+def live_releases(state):
+    return {proposal_release(u) for u in state["upgrades"] if is_live(u, state)} - {None}
+
+
 def pick_upgrade(state, current):
     for u in state["upgrades"]:
-        if u["status"] not in ("VOTING_PERIOD", "PASSED"):
+        if not is_live(u, state):
             continue
-        release = u.get("release") or (u["plan_name"] if version_tuple(u["plan_name"] or "") else None)
+        release = proposal_release(u)
         if release and newer(release, current):
             return dict(u, release=release)
     return None
+
+
+def pick_release(state, current, latest_release):
+    """A release to bring the docs to without a proposal, as (tag, why).
+
+    The chain comes first: when two endpoints agree mainnet runs a release
+    newer than the docs and no live proposal names it, the chain already
+    switched (a halt, or every operator swapped the binary). Otherwise a
+    published patch of the version the docs show."""
+    named = live_releases(state)
+    running = state.get("running")
+    if running and newer(running, current) and running not in named:
+        return running, "chain"
+    if latest_release and not latest_release.get("isPrerelease"):
+        tag = latest_release["tagName"]
+        cur, new = version_tuple(current), version_tuple(tag)
+        if cur and new and new[:2] == cur[:2] and newer(tag, current) and tag not in named:
+            return tag, "patch"
+    return None
+
+
+def orphaned(prs, state, current):
+    """The bot's open upgrade PRs (publish, content, notice) for a release
+    newer than the docs that no live proposal names."""
+    named = live_releases(state)
+    prefix = CONFIG["branch_prefix"]
+    out = []
+    for pr in prs:
+        branch = pr["headRefName"]
+        if not branch.startswith(prefix):
+            continue
+        release = re.sub(r"^(content|notice)-", "", branch[len(prefix):])
+        if version_tuple(release) and newer(release, current) and release not in named:
+            out.append(pr)
+    return out
 
 
 def publish_upgrade(ctx, u):
@@ -596,13 +715,17 @@ def watch_height(ctx, u):
     return u
 
 
-def read_release(current, u):
+def read_release(current, u, kind="upgrade", tiers=("next",), base_tag=None):
     """Run the release reader on the working tree. Returns the reviewer
     summary and whether the release notes were read."""
     out = Path(tempfile.mkdtemp(prefix="hub-reader-"))
     (out / "upgrade.json").write_text(json.dumps(u))
     base = [sys.executable, str(HERE / "release-reader.py"), "--from", current, "--to", u["release"],
-            "--summary", str(out / "summary.md")]
+            "--kind", kind, "--summary", str(out / "summary.md")]
+    for tier in tiers:
+        base += ["--tier", tier]
+    if base_tag:
+        base += ["--base", base_tag]
     error = None
     if not (os.environ.get("CLAUDE_CODE_OAUTH_TOKEN") or os.environ.get("ANTHROPIC_API_KEY")):
         error = "no CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY secret"
@@ -740,48 +863,185 @@ def close_notice(ctx):
         log(f"Dry run: would close the notice PR {pr['url']}")
 
 
-def publish_patch(ctx, upgrades):
-    repo, current, owners, live, plan = ctx["repo"], ctx["current"], ctx["owners"], ctx["live"], ctx["plan"]
-    rel = gh_json(["release", "view", "-R", "cosmos/gaia", "--json", "tagName,isPrerelease,publishedAt"])
-    tag = rel["tagName"]
-    cur, new = version_tuple(current), version_tuple(tag)
-    if rel["isPrerelease"] or not cur or not new or new[:2] != cur[:2] or not newer(tag, current):
+def bot_pr(ctx, branch, title, body, build):
+    """Find or open one of the bot's single-PR flows. build() edits the
+    working tree on a fresh branch from main and returns the rest of the PR
+    description. Returns the open PR, or None when it is merged, closed, or
+    there was nothing to change."""
+    pr = find_pr(branch)
+    if pr and pr["state"] == "CLOSED":
+        log(f"{branch}: PR was closed by a person, leaving it alone")
+    if pr and pr["state"] in ("MERGED", "CLOSED"):
+        return None
+    if pr is None:
+        start_branch(branch)
+        body += build()
+        pushed = push_branch(branch, title)
+        if not pushed:
+            log(f"{branch}: nothing to change")
+            return None
+        ensure_label(ctx["repo"])
+        run(["gh", "pr", "create", "--base", "main", "--head", branch, "--title", title,
+             "--body", body[:60000], "--label", CONFIG["label"]])
+        log(f"Opened {title}")
+        pr = pr_at(branch, pushed)
+    return ensure_signed(ctx["repo"], pr, branch)
+
+
+def merge_when_ready(ctx, pr, tag, what):
+    checked, desc = check_pr(ctx["repo"], pr, release_binary_url(tag))
+    if checked and approved(pr, ctx["owners"]) and pr["mergeable"] != "CONFLICTING":
+        if ctx["live"]:
+            run(["gh", "pr", "merge", str(pr["number"]), "--squash", "--delete-branch"])
+            log(f"Merged the {what} PR {pr['url']}")
+        else:
+            log(f"Dry run: would merge the {what} PR {pr['url']}")
         return
-    if any(u.get("release") == tag for u in upgrades):
+    log(f"{pr['url']}: waiting for a Hub code owner approval" + ("" if checked else f"; release check: {desc}"))
+
+
+def reader_note(summary, error):
+    """The PR description part about the release reader, then its summary."""
+    if not error:
+        return ("Written by `scripts/hub/release-reader.py` from the gaia release notes, changelog, code diff and "
+                "source state. Each change is listed beside its source below. Check the table against the diff "
+                "before approving.\n\n" + summary)
+    return (f"{READER_FAILED}\nThe release notes were not read ({error.splitlines()[-1][:200]}), so this PR only "
+            f"replaces the release number. Make the page changes by hand, or close this PR and delete its branch "
+            f"and the bot will try again on its next run.\n\n" + summary)
+
+
+def reader_alert(ctx, release, pr):
+    key = f"hub-docs-{release}-reader"
+    if READER_FAILED in (pr.get("body") or ""):
+        ctx["alerts"].trigger(key, f"Hub docs for {release}: the release notes were not read, {pr['url']} only replaces the release number",
+                              {"pr": pr["url"], "fix": "renew CLAUDE_CODE_OAUTH_TOKEN if the run log shows a login error, then close the PR and delete its branch"})
+    else:
+        ctx["alerts"].resolve(key)
+
+
+def publish_release(ctx, state):
+    """A release with no proposal: a patch of the docs version, or a release
+    mainnet already runs after a halt."""
+    current, alerts = ctx["current"], ctx["alerts"]
+    picked = pick_release(state, current, latest_gaia_release())
+    if not picked or picked[1] != "chain":
+        alerts.resolve("hub-docs-chain-ahead")
+    if not picked:
         return
-    branch = CONFIG["branch_prefix"] + tag
-    log(f"Patch release {tag} for the {current} docs")
-    if plan:
-        log(f"PLAN: patch PR {branch}: {current} -> {tag}")
+    tag, why = picked
+    if not public_release(tag):
+        log(f"Mainnet runs {tag}, which has no public gaia release yet; the docs stay on {current}")
+        return
+    source = has_source(tag)
+    if source is None:
+        log(f"Could not tell whether the gaia {tag} tag holds source; trying again next run")
+        return
+    minor = version_tuple(tag)[:2] != version_tuple(current)[:2]
+    label = ("" if source else "binary-only ") + tag
+    log(f"{'Mainnet runs' if why == 'chain' else 'Patch release'} {label}, docs show {current}, no live proposal names it")
+    branch = f"{CONFIG['branch_prefix']}release-{tag}"
+    tiers = ("next",) if minor else ("latest", "next")
+    if ctx["plan"]:
+        log(f"PLAN: release PR {branch}: release reader {current} -> {tag} on "
+            + ("hub/next, then freeze" if minor else "hub/latest and hub/next")
+            + ("" if source else ", recorded as binary-only"))
         return
     pr = find_pr(branch)
     if pr and pr["state"] == "MERGED":
         verify_live(ctx, tag, pr)
         return
-    if pr and pr["state"] == "CLOSED":
-        return
-    if pr is None:
-        start_branch(branch)
-        changed = patch_version(current, tag)
-        pushed = push_branch(branch, f"Hub: move the docs to gaia {tag}\n\nPatch release of {current}; no upgrade proposal.")
-        ensure_label(repo)
-        run(["gh", "pr", "create", "--base", "main", "--head", branch,
-             "--title", f"Hub: move the docs to gaia {tag}",
-             "--body", f"`{tag}` is a patch release of `{current}`, which operators install by swapping the binary, "
-                       f"with no upgrade proposal. This PR replaces `{current}` with `{tag}` in `hub/latest/` and `hub/next/` "
-                       f"({len(changed)} files), except HubVerified stamps and the upgrade history page. Read every changed line: "
-                       f"a sentence about `{current}` itself should keep the old number.\n\nMerges itself once a Hub code owner approves "
-                       f"and the `{STATUS_CONTEXT}` status passes.",
-             "--label", CONFIG["label"]])
-        log(f"Opened the patch PR for {tag}")
-        pr = pr_at(branch, pushed) if pushed else find_pr(branch)
-    checked, desc = check_pr(repo, pr, release_binary_url(tag))
-    if checked and approved(pr, owners) and pr["mergeable"] != "CONFLICTING":
-        if live:
-            run(["gh", "pr", "merge", str(pr["number"]), "--squash", "--delete-branch"])
-            log(f"Merged the patch PR {pr['url']}")
+
+    def build():
+        u = {"release": tag, "proposal": None, "running_on_chain": why == "chain",
+             "chain_height": state.get("height"), "block_time": state.get("block_time")}
+        summary, error = read_release(current, u, kind="release", tiers=tiers,
+                                      base_tag=None if source else last_source_release(tag))
+        if minor:
+            freeze(current, tag)
         else:
-            log(f"Dry run: would merge the patch PR {pr['url']}")
+            set_display_version(tag)
+        set_binary_only(None if source else tag)
+        return reader_note(summary, error)
+
+    if why == "chain":
+        body = (f"Mainnet runs gaia `{tag}` (two endpoints agree) and no live upgrade proposal names it, so the "
+                f"docs, which show `{current}`, are behind. ")
+    else:
+        body = (f"`{tag}` is a patch release of `{current}`, which operators install by swapping the binary, with "
+                f"no upgrade proposal. ")
+    body += ("`hub/next/` is brought to the release and then frozen: `hub/next/` becomes `hub/latest/`, and "
+             f"`hub/latest/` is archived as `hub/{current}/`.\n\n" if minor else
+             "`hub/latest/` and `hub/next/` are edited in place. It is a patch, so nothing is archived.\n\n")
+    if not source:
+        body += (f"The `{tag}` tag holds no source: it is a binary-only release. The pages say so and keep the "
+                 f"Versions table on the last release with published source. `versions.json` records `binaryOnly`, "
+                 f"so the bot opens a follow-up PR once the source is published.\n\n")
+    body += f"Merges itself once a Hub code owner approves and the `{STATUS_CONTEXT}` status passes.\n\n"
+    title = f"Hub: move the docs to gaia {tag}" + ("" if source else " (binary-only release)")
+    pr = bot_pr(ctx, branch, title, body, build)
+    if pr is None:
+        return
+    reader_alert(ctx, tag, pr)
+    opened = parse_time(pr["createdAt"]) if pr.get("createdAt") else NOW
+    if why == "chain" and NOW - opened > timedelta(hours=CONFIG["release_alert_hours"]):
+        alerts.trigger("hub-docs-chain-ahead",
+                       f"Mainnet runs gaia {tag} but the Hub docs still show {current}: {pr['url']} needs a Hub code owner",
+                       {"pr": pr["url"]})
+    merge_when_ready(ctx, pr, tag, "release")
+
+
+def publish_disclosure(ctx):
+    """The docs describe a binary-only release whose tag now holds the source."""
+    current = ctx["current"]
+    if docs_binary_only() != current:
+        return
+    source = has_source(current)
+    if not source:
+        log(f"The docs show binary-only {current}; " + ("its source is not published yet" if source is False else "GitHub did not answer"))
+        return
+    branch = f"{CONFIG['branch_prefix']}disclosure-{current}"
+    log(f"The gaia {current} tag now holds the source; the docs still say it is binary-only")
+    if ctx["plan"]:
+        log(f"PLAN: disclosure PR {branch}: release reader on hub/latest and hub/next, clear binaryOnly")
+        return
+
+    def build():
+        u = {"release": current, "proposal": None, "source_published_after_release": True}
+        summary, error = read_release(current, u, kind="disclosure", tiers=("latest", "next"),
+                                      base_tag=last_source_release(current))
+        set_binary_only(None)
+        return reader_note(summary, error)
+
+    body = (f"gaia `{current}` was published as a binary-only release, and the Hub pages say it cannot be built "
+            f"from source. Its tag now holds the source. This PR takes the binary-only notes out of `hub/latest/` "
+            f"and `hub/next/`, restores the source build and the exact dependency versions from the tag's `go.mod`, "
+            f"and clears `binaryOnly` in `versions.json`. A published gaia security advisory is at most linked from "
+            f"the Upgrade history row. The pages never describe the vulnerability.\n\n"
+            f"Merges itself once a Hub code owner approves and the `{STATUS_CONTEXT}` status passes.\n\n")
+    pr = bot_pr(ctx, branch, f"Hub: gaia {current} source is published", body, build)
+    if pr is None:
+        return
+    reader_alert(ctx, current, pr)
+    merge_when_ready(ctx, pr, current, "disclosure")
+
+
+def latest_gaia_release():
+    return gh_json(["release", "view", "-R", GAIA, "--json", "tagName,isPrerelease,publishedAt"])
+
+
+def close_orphans(ctx, state):
+    """Close the bot's PRs for a release no live proposal names any more."""
+    prs = gh_json(["pr", "list", "--state", "open", "--label", CONFIG["label"], "--json", "number,url,headRefName"])
+    for pr in orphaned(prs, state, ctx["current"]):
+        note = (f"No live upgrade proposal names this release any more (it was rejected, removed, or replaced by "
+                f"another plan), so this PR will not publish. If the release reaches mainnet another way, the bot "
+                f"opens a new PR for it.")
+        if ctx["live"]:
+            run(["gh", "pr", "close", str(pr["number"]), "--delete-branch", "--comment", note])
+            log(f"Closed {pr['url']}: no live proposal names its release")
+        else:
+            log(f"Dry run: would close {pr['url']}: no live proposal names its release")
 
 
 def verify_live(ctx, release, pr):
@@ -833,12 +1093,14 @@ def main():
     reader_token_alert(alerts)
     if not args.plan:
         close_notice(ctx)
+        close_orphans(ctx, state)
     upgrade = pick_upgrade(state, ctx["current"])
     if upgrade:
         publish_upgrade(ctx, upgrade)
     else:
         log("No upgrade proposal newer than the docs")
-    publish_patch(ctx, state["upgrades"])
+        publish_release(ctx, state)
+    publish_disclosure(ctx)
     log.write_summary()
     return 0
 
