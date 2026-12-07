@@ -1,22 +1,22 @@
 ---
 title: "Build and verify gaiad"
-description: "How gaia v29.2.0 release binaries are built and signed, how to verify a download with the Cosmos release key and checksums, how to use the Docker image, and how to build from source."
+description: "How gaia v29.2.1 release binaries are built and signed, how to verify a download with the Cosmos release key and checksums, how to use the Docker image, and how to build from source."
 ---
 
 import { HubVerified } from '/snippets/hub-verified.mdx';
 
-<HubVerified gaia="v29.0.1" sdk="v0.53.8" comet="v0.38.25" date="2026-11-08" checked="v29.2.0" checkedOn="2026-12-03" />
+<HubVerified gaia="v29.0.1" sdk="v0.53.8" comet="v0.38.25" date="2026-11-08" checked="v29.2.1" checkedOn="2026-12-07" />
 
 This page is for operators who want proof that the `gaiad` they run is the one the gaia maintainers published, or who build it themselves. [Installation](/hub/latest/getting-started/installation) covers the quick path. This page covers what is behind each option.
 
 ## Release artifacts
 
-The gaia v29.2.0 release on GitHub (`https://github.com/cosmos/gaia/releases/tag/v29.2.0`, published 2026-12-01) is a binary-only security release. It ships:
+The gaia v29.2.1 release on GitHub (`https://github.com/cosmos/gaia/releases/tag/v29.2.1`, published 2026-12-07) publishes its source. It ships:
 
-- `gaiad-v29.2.0-linux-amd64`: a bare binary with a detached signature `.asc`. There is no macOS binary for this release.
-- `SHA256SUMS-v29.2.0.txt`: SHA-256 of the binary, under its download name.
+- `gaiad-v29.2.1-linux-amd64` and `gaiad-v29.2.1-darwin-amd64`: bare binaries, each with a detached signature `.asc`.
+- `SHA256SUMS-v29.2.1.txt`: SHA-256 of both binaries, under their old archive paths, `./gaiad-linux-amd64/gaiad` and `./gaiad-darwin-amd64/gaiad`, not their download names.
 
-Its tag points to a placeholder commit that holds only a README and the license, outside the gaia commit history. The release notes say not to build from any branch or tag of the repository. The source is published later. Until then, the release binary and the container image are the only ways to run v29.2.0.
+Its tag `v29.2.1` points to commit `0d655005bdfae215e0e97be3969a7084c87d7672`, inside the gaia commit history. The source build steps below apply to it.
 
 The v29.1.0 release shipped Linux and macOS binaries, and its `SHA256SUMS-v29.1.0.txt` lists them under the archive paths earlier releases used (`./gaiad-linux-amd64/gaiad`, `./gaiad-darwin-amd64/gaiad`), not under their download names.
 
@@ -29,17 +29,18 @@ There is no arm64 build. The release configuration (`.goreleaser.yml` in the gai
 Releases are signed with the Cosmos release key, published with instructions in the `cosmos/security` repository (`https://github.com/cosmos/security/tree/main/release/gaia/signing`). Fingerprint: `E625 9F16 9C7B 913D BB75 DE02 5395 305D 29B8 8B32`, identity `Cosmos-Release <nodes@cosmoslabs.io>`.
 
 ```bash
-curl -sLO https://github.com/cosmos/gaia/releases/download/v29.2.0/gaiad-v29.2.0-linux-amd64
-curl -sLO https://github.com/cosmos/gaia/releases/download/v29.2.0/gaiad-v29.2.0-linux-amd64.asc
-curl -sLO https://github.com/cosmos/gaia/releases/download/v29.2.0/SHA256SUMS-v29.2.0.txt
+curl -sLO https://github.com/cosmos/gaia/releases/download/v29.2.1/gaiad-v29.2.1-linux-amd64
+curl -sLO https://github.com/cosmos/gaia/releases/download/v29.2.1/gaiad-v29.2.1-linux-amd64.asc
+curl -sLO https://github.com/cosmos/gaia/releases/download/v29.2.1/SHA256SUMS-v29.2.1.txt
 curl -sLO https://raw.githubusercontent.com/cosmos/security/main/release/gaia/signing/keys/cosmos-release.asc
 gpg --show-keys --with-fingerprint cosmos-release.asc
 gpg --import cosmos-release.asc
-gpg --verify gaiad-v29.2.0-linux-amd64.asc gaiad-v29.2.0-linux-amd64
-sha256sum --check --ignore-missing SHA256SUMS-v29.2.0.txt
+gpg --verify gaiad-v29.2.1-linux-amd64.asc gaiad-v29.2.1-linux-amd64
+grep 'linux-amd64/gaiad$' SHA256SUMS-v29.2.1.txt
+sha256sum gaiad-v29.2.1-linux-amd64
 ```
 
-The `--show-keys` flag prints the fingerprint of the downloaded key. Compare it against the one above before importing. The `gpg --verify` command must print `Good signature from "Cosmos-Release <nodes@cosmoslabs.io>"` with that fingerprint. The `WARNING: This key is not certified with a trusted signature` line that follows is not a failure. It only means your local GNU Privacy Guard (GPG) has not been told to trust the key. The last command must print `gaiad-v29.2.0-linux-amd64: OK`. The v29.2.0 SHA-256 is `0ea4213c8aa73e541f533671ca75d7e41d957ccbc59e81eaee39b3ade8f4caaf`. For v29.1.0 and older, whose checksum files use the old archive paths, `--ignore-missing` verifies nothing. Compare `grep 'linux-amd64/gaiad$'` on the checksum file with `sha256sum` on the binary by hand. Do not run a binary whose signature fails, is from another key, or whose checksum does not match.
+The `--show-keys` flag prints the fingerprint of the downloaded key. Compare it against the one above before importing. The `gpg --verify` command must print `Good signature from "Cosmos-Release <nodes@cosmoslabs.io>"` with that fingerprint. The `WARNING: This key is not certified with a trusted signature` line that follows is not a failure. It only means your local GNU Privacy Guard (GPG) has not been told to trust the key. The `grep` and `sha256sum` commands must print the same hash, `ba91427613508982fd1360b83f35192f68c9656669a5c1693ee5a540bba8a461`. The v29.2.1 checksum file names each binary by its old archive path, not its download name like v29.2.0 did, so `sha256sum --check --ignore-missing` finds nothing to verify and exits with `no file was verified`. Do not run a binary whose signature fails, is from another key, or whose checksum does not match.
 
 The extracted binary is a static position-independent executable (PIE), so it runs on any x86-64 Linux without extra libraries. The `file gaiad` command reports `static-pie linked`.
 
@@ -48,17 +49,13 @@ The extracted binary is a static position-independent executable (PIE), so it ru
 The release workflow also publishes `ghcr.io/cosmos/gaia` with the version as the tag:
 
 ```bash
-docker pull ghcr.io/cosmos/gaia:v29.2.0
-docker run --rm --entrypoint gaiad ghcr.io/cosmos/gaia:v29.2.0 version --long
+docker pull ghcr.io/cosmos/gaia:v29.2.1
+docker run --rm --entrypoint gaiad ghcr.io/cosmos/gaia:v29.2.1 version --long
 ```
 
-For a release with published source, the image (`Dockerfile` in the repository) builds `gaiad` on a `golang` Alpine image with a statically linked musl wasmvm. For v29.2.0 the `gaiad` in the image has the same SHA-256 as the Linux release binary. It copies only the binary into an Alpine base and runs as user `nonroot` (uid 1025). It exposes 26656, 26657, 1317, and 9090. Its entrypoint is `gaiad start`, so arguments to `docker run` are appended to `start`. Any other subcommand needs `--entrypoint gaiad`, as in the version check above. Mount the home directory at a path the `nonroot` user can write and pass `--home`. [Run gaiad as a service](/hub/latest/node/service) covers running it under systemd or compose.
+For a release with published source, the image (`Dockerfile` in the repository) builds `gaiad` on a `golang` Alpine image with a statically linked musl wasmvm. For v29.2.1 the `gaiad` in the image has the same SHA-256 as the Linux release binary. It copies only the binary into an Alpine base and runs as user `nonroot` (uid 1025). It exposes 26656, 26657, 1317, and 9090. Its entrypoint is `gaiad start`, so arguments to `docker run` are appended to `start`. Any other subcommand needs `--entrypoint gaiad`, as in the version check above. Mount the home directory at a path the `nonroot` user can write and pass `--home`. [Run gaiad as a service](/hub/latest/node/service) covers running it under systemd or compose.
 
 ## Build from source
-
-<Warning>
-v29.2.0 cannot be built from source until its source is published. The steps below apply to a release whose tag holds the source, such as v29.1.0.
-</Warning>
 
 ```bash
 git clone https://github.com/cosmos/gaia
@@ -80,7 +77,7 @@ Releases with published source are produced by `.github/workflows/release.yml`, 
 gaiad version --long | head -n 8
 ```
 
-For the v29.2.0 release binary and image, expect `version: v29.2.0`, `commit: 50d8a63ff5157c1e03318bdc203e15950a964331`, `build_tags: netgo,muslc`, and `go: go version go1.26.11`. Because the v29.2.0 tag holds no source, check that binary by its signature and SHA-256 rather than by its commit. For a release with published source, the commit is the check: a different commit means the binary was not built from the release tag, whatever the version string says. Its build tags read `netgo,ledger,static_wasm` for macOS and `netgo,ledger` for a default source build.
+For the v29.2.1 release binary and image, expect `version: v29.2.1`, `commit: 0d655005bdfae215e0e97be3969a7084c87d7672`, `build_tags: netgo,muslc`, and `go: go version go1.26.11`. For a release with published source, the commit is the check: a different commit means the binary was not built from the release tag, whatever the version string says. Its build tags read `netgo,ledger,static_wasm` for macOS and `netgo,ledger` for a default source build.
 
 ## Next
 
