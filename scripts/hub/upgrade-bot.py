@@ -71,6 +71,7 @@ MARKER = "<!-- hub-docs-bot -->"
 GAIA = "cosmos/gaia"
 STATUS_CONTEXT = "hub-release-check"
 READER_FAILED = "<!-- hub-docs-reader-failed -->"
+HEADS_UP_MARKER = "<!-- hub-docs-heads-up -->"
 PAGERDUTY_URL = "https://events.pagerduty.com/v2/enqueue"
 NOW = datetime.now(timezone.utc)
 
@@ -244,7 +245,7 @@ def hub_owners():
 
 def find_pr(branch):
     prs = gh_json(["pr", "list", "--head", branch, "--state", "all", "--json",
-                   "number,state,mergedAt,createdAt,headRefOid,mergeable,reviews,url,title,body"])
+                   "number,state,mergedAt,createdAt,headRefOid,mergeable,reviews,url,title,body,labels"])
     return prs[0] if prs else None
 
 
@@ -271,22 +272,52 @@ def set_status(repo, sha, state, description):
          "-f", f"target_url={os.environ.get('RUN_URL', '')}"])
 
 
-def upsert_comment(repo, number, text):
+def upsert_comment(repo, number, text, marker=MARKER):
     comments = gh_json(["api", f"repos/{repo}/issues/{number}/comments", "--paginate"])
-    body = MARKER + "\n" + text
+    body = marker + "\n" + text
     for c in comments or []:
-        if c["body"].startswith(MARKER):
+        if c["body"].startswith(marker):
             if c["body"] != body:
                 run(["gh", "api", "-X", "PATCH", f"repos/{repo}/issues/comments/{c['id']}", "-f", f"body={body}"])
             return
     run(["gh", "api", f"repos/{repo}/issues/{number}/comments", "-f", f"body={body}"])
 
 
-def ensure_label(repo):
+def ensure_label(repo, name=None, description="Opened by the Hub docs upgrade bot", color="6f42c1"):
+    name = name or CONFIG["label"]
     labels = gh_json(["label", "list", "--json", "name", "--limit", "200"])
-    if not any(l["name"] == CONFIG["label"] for l in labels):
-        run(["gh", "label", "create", CONFIG["label"], "--color", "6f42c1",
-             "--description", "Opened by the Hub docs upgrade bot"])
+    if not any(l["name"] == name for l in labels):
+        run(["gh", "label", "create", name, "--color", color, "--description", description])
+
+
+def heads_up_lines(body):
+    """The release reader's operator heads-up items from a PR description."""
+    m = re.search(r"(?ms)^## Operator heads-up\s*\n(.*?)(?=^## |\Z)", body or "")
+    if not m:
+        return []
+    lines = [l.strip() for l in m.group(1).splitlines() if l.strip()]
+    return [] if not lines or re.match(r"^[-*]?\s*nothing\.?$", lines[0], re.I) else lines
+
+
+def heads_up(ctx, pr):
+    """Label a PR whose release can break what operators already run, and
+    mention the people in heads_up_notify once, so someone tells operators
+    before the pages change."""
+    lines = heads_up_lines(pr.get("body"))
+    name = CONFIG["heads_up_label"]
+    if not lines or any(l["name"] == name for l in pr.get("labels", [])):
+        return
+    if not ctx["live"]:
+        log(f"Dry run: would flag {pr['url']} for an operator heads-up ({len(lines)} items)")
+        return
+    ensure_label(ctx["repo"], name, "Release changes something operators already run", "d93f0b")
+    run(["gh", "pr", "edit", str(pr["number"]), "--add-label", name])
+    who = " ".join("@" + p for p in CONFIG["heads_up_notify"])
+    upsert_comment(ctx["repo"], pr["number"],
+                   f"{who} operator heads-up: the release reader found changes that can break scripts or setups "
+                   f"operators already run. Consider telling operators before this PR merges.\n\n" + "\n".join(lines),
+                   marker=HEADS_UP_MARKER)
+    log(f"{pr['url']}: flagged for an operator heads-up ({len(lines)} items)")
 
 
 # ---------------------------------------------------------------------------
@@ -779,6 +810,7 @@ def publish_content(ctx, u):
         log(f"Opened the content PR for {release}" + (" with the release number only" if error else ""))
         pr = pr_at(branch, pushed)
     pr = ensure_signed(repo, pr, branch)
+    heads_up(ctx, pr)
     if READER_FAILED in (pr.get("body") or ""):
         alerts.trigger(key, f"Hub docs for {release}: the release notes were not read, {pr['url']} only replaces the release number",
                        {"pr": pr["url"], "fix": "renew CLAUDE_CODE_OAUTH_TOKEN if the run log shows a login error, then close the PR and delete its branch"})
@@ -983,6 +1015,7 @@ def publish_release(ctx, state):
     if pr is None:
         return
     reader_alert(ctx, tag, pr)
+    heads_up(ctx, pr)
     opened = parse_time(pr["createdAt"]) if pr.get("createdAt") else NOW
     if why == "chain" and NOW - opened > timedelta(hours=CONFIG["release_alert_hours"]):
         alerts.trigger("hub-docs-chain-ahead",
@@ -1023,6 +1056,7 @@ def publish_disclosure(ctx):
     if pr is None:
         return
     reader_alert(ctx, current, pr)
+    heads_up(ctx, pr)
     merge_when_ready(ctx, pr, current, "disclosure")
 
 

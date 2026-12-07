@@ -241,6 +241,18 @@ class ReleasesWithoutProposal(unittest.TestCase):
         self.assertEqual(got, ["hub-docs/v29.2.0", "hub-docs/content-v29.2.0", "hub-docs/notice-v29.2.0"])
 
 
+class HeadsUp(unittest.TestCase):
+    def test_reads_the_section(self):
+        body = "## Page changes\nx\n## Operator heads-up\n- `--x-crisis-skip-assert-invariants` removed: start scripts fail (PR 1)\n- old key\n## Discarded\ny\n"
+        self.assertEqual(bot.heads_up_lines(body), ["- `--x-crisis-skip-assert-invariants` removed: start scripts fail (PR 1)", "- old key"])
+
+    def test_nothing_or_missing(self):
+        self.assertEqual(bot.heads_up_lines("## Operator heads-up\nNothing\n"), [])
+        self.assertEqual(bot.heads_up_lines("## Operator heads-up\n- Nothing.\n## Next\n"), [])
+        self.assertEqual(bot.heads_up_lines("## Page changes\nx\n"), [])
+        self.assertEqual(bot.heads_up_lines(None), [])
+
+
 class BinaryOnlyRecord(unittest.TestCase):
     def test_set_and_clear(self):
         root = Path(tempfile.mkdtemp())

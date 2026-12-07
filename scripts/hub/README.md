@@ -72,6 +72,10 @@ If the reader fails (expired token, usage limit, outage), the content PR is stil
 
 The reader's output is a draft by a model. The reviewer's approval is the check on it.
 
+## Operator heads-up
+
+Some releases change something operators already run: a removed or renamed command or flag, a config key or default, an output format their scripts parse, a binary name or platform. The pages can be right and an operator's own scripts still break. The release reader lists those changes under "Operator heads-up" in its summary, or writes "Nothing". When the list is not empty, the bot labels the PR `operator-heads-up` and comments once, mentioning the people in `heads_up_notify` in `bot-config.json`, so someone can tell operators before the PR merges. Fixes, additions and internal changes do not count.
+
 ## Release check exceptions
 
 A command the check cannot find is a failure, unless a rule in `release-check-allow.json` covers it. Each rule names a page relative to the version folder (so it still applies after a freeze), text the line must contain, the start of the problem message, and why it is allowed:

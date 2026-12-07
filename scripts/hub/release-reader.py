@@ -217,6 +217,8 @@ A table: Page | Change | Source. One row per edit you made, including version nu
 Statements observed on {old} that now name {new} because the sources show no change to that code. One line per page.
 ## Needs a person
 Only what a reviewer must decide or look up because the sources do not settle it, or "Nothing". Keep it short.
+## Operator heads-up
+Changes in gaia {new} that can break what operators already run, even if the pages are now right: a removed or renamed command, subcommand or flag, a changed config key, default or file format, a changed output format scripts parse, a new required step at upgrade, or a changed binary name, platform or install path. One line each: what changed, what it breaks, and its source. Not fixes, additions or internal changes. Write "Nothing" when nothing qualifies.
 """
 
 
@@ -271,6 +273,8 @@ A table: Page | Change | Source. One row per edit you made, including version nu
 Statements observed on an older release that the sources show no reason to change. One line per page.
 ## Needs a person
 Only what a reviewer must decide or look up because the sources do not settle it, or "Nothing". Keep it short.
+## Operator heads-up
+Changes in gaia {new} that can break what operators already run, even if the pages are now right: a removed or renamed command, subcommand or flag, a changed config key, default or file format, a changed output format scripts parse, a new required step at upgrade, or a changed binary name, platform or install path. One line each: what changed, what it breaks, and its source. Not fixes, additions or internal changes. Write "Nothing" when nothing qualifies.
 """
 
 
