@@ -36,7 +36,7 @@ When a software upgrade proposal for a release newer than the docs reaches its v
 4. A Hub code owner reviews and approves the three PRs during the vote. The content PR is the one with words to check. The other two are mechanical.
 5. Within an hour of the estimated upgrade time it polls every 30 seconds. When two endpoints report the upgrade applied, it squash-merges the publish PR. Mintlify deploys, and the bot checks that the site shows the new version. The publish PR also adds a line to each HubVerified stamp in `hub/latest/` naming the release the command check covers. The stamp's own version is left alone, since it records which release the commands were run on.
 
-A proposal counts only while it is live: in its voting period, or passed with its plan still scheduled or applied. When a proposal is rejected, removed, or replaced by another plan, the bot closes its publish, content and notice PRs for that release.
+A proposal counts only while it is live: in its voting period, or passed with its plan still scheduled or applied. When a proposal is rejected, removed, or replaced by another plan, the bot closes its publish, content and notice PRs for that release. It labels them `hub-docs-superseded` and resolves their alerts, so if a later proposal names the same release, the bot opens new PRs for it.
 
 ## Releases without a proposal
 

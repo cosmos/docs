@@ -253,6 +253,20 @@ class HeadsUp(unittest.TestCase):
         self.assertEqual(bot.heads_up_lines(None), [])
 
 
+class CurrentPr(unittest.TestCase):
+    def pr(self, state, labels=(), body=""):
+        return {"state": state, "labels": [{"name": l} for l in labels], "body": body}
+
+    def test_skips_retry_closures(self):
+        superseded = self.pr("CLOSED", ["hub-docs-superseded"])
+        reader_failed = self.pr("CLOSED", body="x " + bot.READER_FAILED)
+        by_hand = self.pr("CLOSED")
+        self.assertIsNone(bot.current_pr([superseded, reader_failed]))
+        self.assertIs(bot.current_pr([superseded, by_hand]), by_hand)
+        opened = self.pr("OPEN")
+        self.assertIs(bot.current_pr([opened, superseded]), opened)
+
+
 class BinaryOnlyRecord(unittest.TestCase):
     def test_set_and_clear(self):
         root = Path(tempfile.mkdtemp())

@@ -246,7 +246,20 @@ def hub_owners():
 def find_pr(branch):
     prs = gh_json(["pr", "list", "--head", branch, "--state", "all", "--json",
                    "number,state,mergedAt,createdAt,headRefOid,mergeable,reviews,url,title,body,labels"])
-    return prs[0] if prs else None
+    return current_pr(prs or [])
+
+
+def current_pr(prs):
+    """The PR a branch's flow should act on, newest first. A closed PR does
+    not count when the bot closed it because its proposal stopped being live
+    (the release can come back), or when it was closed after a failed release
+    reader run (closing it asks for another try)."""
+    for pr in prs:
+        if pr["state"] == "CLOSED" and (any(l["name"] == CONFIG["superseded_label"] for l in pr.get("labels", []))
+                                        or READER_FAILED in (pr.get("body") or "")):
+            continue
+        return pr
+    return None
 
 
 def approved(pr, owners):
@@ -780,8 +793,6 @@ def publish_content(ctx, u):
     branch = f"{CONFIG['branch_prefix']}content-{release}"
     key = f"hub-docs-{release}-reader"
     pr = find_pr(branch)
-    if pr and pr["state"] == "CLOSED" and READER_FAILED in (pr.get("body") or ""):
-        pr = None  # a person closed the number-only PR to ask for another try
     if pr and pr["state"] in ("MERGED", "CLOSED"):
         alerts.resolve(key)
         return None
@@ -987,8 +998,9 @@ def publish_release(ctx, state):
     def build():
         u = {"release": tag, "proposal": None, "running_on_chain": why == "chain",
              "chain_height": state.get("height"), "block_time": state.get("block_time")}
+        placeholder = not source or has_source(current) is False
         summary, error = read_release(current, u, kind="release", tiers=tiers,
-                                      base_tag=None if source else last_source_release(tag))
+                                      base_tag=last_source_release(tag) if placeholder else None)
         if minor:
             freeze(current, tag)
         else:
@@ -1068,10 +1080,15 @@ def close_orphans(ctx, state):
     """Close the bot's PRs for a release no live proposal names any more."""
     prs = gh_json(["pr", "list", "--state", "open", "--label", CONFIG["label"], "--json", "number,url,headRefName"])
     for pr in orphaned(prs, state, ctx["current"]):
+        release = re.sub(r"^(content|notice)-", "", pr["headRefName"][len(CONFIG["branch_prefix"]):])
+        for suffix in ("not-ready", "not-published", "reader", "notice"):
+            ctx["alerts"].resolve(f"hub-docs-{release}-{suffix}")
         note = (f"No live upgrade proposal names this release any more (it was rejected, removed, or replaced by "
                 f"another plan), so this PR will not publish. If the release reaches mainnet another way, the bot "
-                f"opens a new PR for it.")
+                f"opens a new PR for it, and if a new proposal names it again, the bot opens new upgrade PRs.")
         if ctx["live"]:
+            ensure_label(ctx["repo"], CONFIG["superseded_label"], "Closed by the Hub docs bot; reopened if the release becomes live", "cfd3d7")
+            run(["gh", "pr", "edit", str(pr["number"]), "--add-label", CONFIG["superseded_label"]])
             run(["gh", "pr", "close", str(pr["number"]), "--delete-branch", "--comment", note])
             log(f"Closed {pr['url']}: no live proposal names its release")
         else:
@@ -1133,7 +1150,7 @@ def main():
         publish_upgrade(ctx, upgrade)
     else:
         log("No upgrade proposal newer than the docs")
-        publish_release(ctx, state)
+    publish_release(ctx, state)
     publish_disclosure(ctx)
     log.write_summary()
     return 0

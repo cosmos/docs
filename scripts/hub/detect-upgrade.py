@@ -153,8 +153,8 @@ def detect(network, config):
     fresh = [ep for ep in endpoints if ep["fresh"]]
 
     ok_props, props = agreed(endpoints, "proposals")
-    ok_plan, _ = agreed(endpoints, "current_plan")
-    current_plan = next((ep["current_plan"] for ep in fresh), None) if ok_plan else None
+    ok_plan, current_plan = agreed(endpoints, "current_plan")
+    current_plan = current_plan if ok_plan else None
     ok_applied, applied = agreed(endpoints, "applied")
     ok_running, running = agreed(endpoints, "running")
 

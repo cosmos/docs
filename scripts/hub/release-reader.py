@@ -178,8 +178,10 @@ def gather(old, new, dest, upgrade=None, base=None):
         if name == "CHANGELOG.md":
             text = changelog_between(text, base, new) or "(no changelog section found)\n"
         (dest / name.lower()).write_text(text or f"(no {name} at {new})\n")
-    got = run(["gh", "api", f"repos/{GAIA}/compare/{base}...{new}?per_page=100"], check=False)
-    compare = json.loads(got.stdout) if got.returncode == 0 else {}
+    if facts["source_published"] is False:
+        compare = {}
+    else:
+        compare = json.loads(run(["gh", "api", f"repos/{GAIA}/compare/{base}...{new}?per_page=100"]).stdout)
     listed, patches = trimmed_diff(compare.get("files", []))
     commits = "\n".join(f"{c['sha'][:8]} {c['commit']['message'].splitlines()[0]}" for c in compare.get("commits", []))
     (dest / "commits.txt").write_text(commits + "\n")
