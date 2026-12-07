@@ -14,6 +14,7 @@ Reusable MDX and JSX components imported across the documentation with Mintlify'
 | `docs-navigation-drawer.jsx` | Mobile navigation drawer component |
 | `eip-compatibility-table.jsx` | EIP compatibility table for EVM docs (reads from Google Sheets data) |
 | `footnote.mdx` | Reusable footnote/callout snippet |
+| `ml-dsa-ibc-warning.mdx` | Shared warning not to enable ML-DSA consensus keys on chains that use IBC. Import it wherever docs explain enabling `ml_dsa_65` |
 | `icons.mdx` | Icon library — import and use named icons across MDX pages |
 | `mobile-menu-drawer.jsx` | Mobile menu overlay component |
 | `rpc-methods-viewer.jsx` | Interactive RPC method explorer component |
