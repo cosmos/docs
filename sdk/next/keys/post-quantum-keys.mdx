@@ -4,6 +4,8 @@ title: "Post-quantum keys"
 description: "The keys and signature algorithms of a Cosmos chain, what post-quantum security means, and what adopting ML-DSA costs."
 ---
 
+import MlDsaIbcWarning from '/snippets/ml-dsa-ibc-warning.mdx';
+
 A Cosmos chain uses various keys backed by a set of signature algorithms, including ML-DSA, a native post-quantum option for consensus keys and user accounts. This page surveys the keys and algorithms and explains what post-quantum security means and how it applies.
 
 <Note>A post-quantum key signs with an algorithm that stays secure against an attacker equipped with a quantum computer.</Note>
@@ -67,15 +69,19 @@ Signing and verification are slightly slower than with `ed25519`. This is unlike
 
 ## IBC considerations
 
-A chain migrating to ML-DSA consensus keys must be aware that this change affects IBC verification.
+<MlDsaIbcWarning />
 
-Any counterparty chain that verifies an ML-DSA-enabled chain with an `07-tendermint` light client must be upgraded to CometBFT v0.40 or later. An older client fails as soon as the first ML-DSA validator joins the set, so every counterparty must upgrade to v0.40 before any validator can rotate to ML-DSA.
+Upgrading counterparties to CometBFT v0.40 is not enough. Once a single validator signs with an ML-DSA key, IBC breaks in several places:
 
-ML-DSA signatures also enlarge block headers, which enlarges the IBC client updates that carry them. CometBFT v0.40 raises its signature-size limits to accommodate the larger signatures.
+- Relayers in use today, including Hermes, cannot relay headers signed with ML-DSA.
+- Existing light clients may not be able to verify ML-DSA signatures.
+- ML-DSA signatures enlarge block headers and the client updates that carry them. If all 180 Cosmos Hub validators used ML-DSA, a single client update would be about 1.3 MB, larger than the default transaction size limit.
+
+Key rotation does not need to be disabled to avoid this. Keeping `ml_dsa_65` out of `pub_key_types` blocks both rotations to ML-DSA and new validators joining with ML-DSA keys. Turning off rotation alone does not.
 
 ## EVM chains
 
-Validators on EVM chains can run ML-DSA consensus keys, as on any other chain. User accounts cannot: the EVM requires `eth_secp256k1` account keys, and those cannot move to a post-quantum scheme in place.
+Validators on EVM chains can run ML-DSA consensus keys, as on any other chain, subject to the same [IBC considerations](#ibc-considerations). User accounts cannot: the EVM requires `eth_secp256k1` account keys, and those cannot move to a post-quantum scheme in place.
 
 Ethereum's path to post-quantum accounts runs through account abstraction instead. [EIP-7702](https://eips.ethereum.org/EIPS/eip-7702) already lets an account delegate to contract code, so a contract can verify a post-quantum signature inside the VM. [EIP-8051](https://eips.ethereum.org/EIPS/eip-8051) proposes a native precompile for ML-DSA verification, and [EIP-8141](https://eips.ethereum.org/EIPS/eip-8141) proposes frame transactions, which let individual accounts adopt new signature schemes. As a fully EVM-compatible ledger, Cosmos EVM conforms to that roadmap and ships user-side post-quantum support as it lands upstream.
 
