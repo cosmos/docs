@@ -30,3 +30,6 @@
 - Said "without IBC connections" in the v0.55 release notes, so the sentence
   about migrating one validator at a time does not read as advice directly
   above the warning.
+- Pointed the five ML-DSA links that cross from cometbft/next and evm/next at
+  sdk/latest. Cross-product links in this repo go to latest whatever version
+  the page itself is: 44 of the 45 that predate this work do.
