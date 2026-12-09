@@ -27,8 +27,6 @@
   transaction size limit. CometBFT's default `max_tx_bytes` is 4194304, and
   v0.40 raised it specifically to carry ML-DSA signatures, so the claim said
   the opposite of what shipped.
-- Removed the bold label added to the IBC paragraph in the v0.55 upgrade
-  guides, per the no bold or italic rule.
 - Said "without IBC connections" in the v0.55 release notes, so the sentence
   about migrating one validator at a time does not read as advice directly
   above the warning.
