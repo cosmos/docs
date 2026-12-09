@@ -8,12 +8,27 @@
 
 ## 2026-12-08
 
-- Reworded all three variants so each states the damage, not just the rule. The
-  shared snippet now ends "so packet flow stops and the counterparty's light
-  client expires" instead of "causing IBC to halt".
-- The two short variants were the real gap: they carried neither the imperative
-  nor the consequence. Both now open with "Do not add `ml_dsa_65`" and name the
-  failure, and the Data_structures table cell gained a link to IBC
-  considerations.
-- Said whose light client breaks. It is the counterparty's, not the enabling
-  chain's, which the earlier wording left ambiguous.
+- Gave the two short variants the imperative and the consequence. Both now open
+  with "Do not add `ml_dsa_65`" and say what breaks, and the Data_structures
+  table cell gained a link to IBC considerations.
+- A reword of the shared snippet to "so packet flow stops and the counterparty's
+  light client expires" was tried and reverted. Expiry only follows if the
+  trusting period lapses without the param being reverted, so it drew an
+  unhedged conclusion from a hedged premise. The snippet keeps "causing IBC to
+  halt", and every variant sits at that same claim level.
+
+## 2026-12-09
+
+- Synced the "IBC considerations" bullets between `latest` and `next`. A
+  suggestion applied on review landed on a different bullet in each file,
+  because `next` carries one extra frontmatter line, and `next` lost the
+  Solidity light client bullet as a result.
+- Dropped the claim that a 1.3 MB client update is larger than the default
+  transaction size limit. CometBFT's default `max_tx_bytes` is 4194304, and
+  v0.40 raised it specifically to carry ML-DSA signatures, so the claim said
+  the opposite of what shipped.
+- Removed the bold label added to the IBC paragraph in the v0.55 upgrade
+  guides, per the no bold or italic rule.
+- Said "without IBC connections" in the v0.55 release notes, so the sentence
+  about migrating one validator at a time does not read as advice directly
+  above the warning.
