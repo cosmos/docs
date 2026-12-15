@@ -211,6 +211,27 @@ function mapOutsideFences(lines, fn) {
 
 const escapeMdx = lines => mapOutsideFences(lines, escapeMdxOutsideCode);
 
+// Upstream links its own files with repo-relative paths (e.g.
+// `docs/migrations/v0.7.x_to_v0.8.0.md`), which resolve on GitHub but 404 on the
+// docs site. Rewrite them against the ref the changelog was fetched from. Links
+// with a scheme, an anchor, or a leading slash are left alone.
+function absolutizeRelativeLinks(lines, repo, ref) {
+  const base = `https://github.com/${repo}/blob/${ref}`;
+  return mapOutsideFences(lines, line =>
+    line
+      .split(/(`+[^`]*`+)/g)
+      .map((part, i) =>
+        i % 2
+          ? part
+          : part.replace(
+              /\]\((?![a-z][a-z0-9+.-]*:|#|\/)(?:\.\/)?([^)\s]+)\)/gi,
+              (_, p) => `](${base}/${p})`
+            )
+      )
+      .join('')
+  );
+}
+
 // Products differ in bullet marker (`*` upstream in the SDK, `-` in CometBFT).
 // Normalizing keeps generated output uniform and, more usefully, keeps a
 // regeneration diff limited to real content changes. Indentation is preserved so
@@ -423,11 +444,13 @@ async function generateChangelog(config, productConfig, target) {
   console.log(`\nGenerating changelog for ${config.product}/${target}...`);
 
   const versionFilter = config.filter || getVersionFilter(target);
-  const changelog = await fetchChangelog(
+  const changelog = absolutizeRelativeLinks(
+    (
+      await fetchChangelog(productConfig.repository, config.source, productConfig.changelogPath)
+    ).split('\n'),
     productConfig.repository,
-    config.source,
-    productConfig.changelogPath
-  );
+    config.source
+  ).join('\n');
 
   let updates = sliceByVersion(changelog, versionFilter, config.unreleasedAs);
 
@@ -488,4 +511,7 @@ async function main() {
   }
 }
 
-main();
+export { absolutizeRelativeLinks };
+
+const isMain = process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1]);
+if (isMain) main();
